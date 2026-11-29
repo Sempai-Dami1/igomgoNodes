@@ -219,3 +219,40 @@ on-screen delete control. Keyboard Delete is not supported by the current canvas
 For more API details and the ready-made examples, see the [README](../README.md) and
 [concept](../CONCEPT.md). For security requirements, including graph-file limits and
 trusted worker assumptions, see [SECURITY.md](../SECURITY.md).
+
+## Work From Canvas
+
+Pass `file_actions` to `render_editor` to enable the **Work From Canvas** switch,
+which defaults to on. For split layouts, pass the mapping to both `setup` and
+`canvas`. Each key is a tuple of node type ID, bubble direction, and named
+port. Each value is a Streamlit renderer that receives a `PortAction` with the
+clicked node instance ID, direction, and port.
+
+```python
+render_editor(
+    editor,
+    key="image_editor",
+    file_actions={
+        ("image.input", "input", "data"): render_source_picker,
+        ("image.input", "output", "data"): render_source_picker,
+        ("image.output", "input", "data"): render_current_download,
+    },
+)
+```
+
+In this example, either bubble on a source node opens its source picker.
+A sink node's incoming bubble opens the download panel. When a wire is armed,
+clicking an incoming bubble completes the connection. The consumer can use a native
+`st.file_uploader` or `st.download_button` in either panel. Existing drag
+connections and Ctrl+click fan-out still work. The **Connect** button beside
+a file-enabled output bubble provides a tap or keyboard alternative.
+
+Keep a `SourceFiles(max_total_bytes=...)` instance in session state to manage
+up to 26 validated uploads. The consumer validates file type, per-file size,
+and decoded resource limits before calling `add`. Pass the returned slot to
+`bind(node, port, slot)` to assign the file. `remove` clears all bindings
+to the removed file, and `retain_endpoints` clears obsolete assignments when
+nodes disappear. Clear the bindings and any open file panel when replacing a
+graph. The gallery demonstrates combining `SourceFiles.revision` with the
+graph and standalone input fingerprints to reject stale downloads. All file
+data and assignments stay in the session.

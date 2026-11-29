@@ -114,6 +114,28 @@ Status legend: ⬜ not started · 🟨 in progress · ✅ done · ⏸ deferred
   session using ImageLab node definitions. Verified Ctrl+click and touch fan-out,
   and that exceeding the output limit preserves existing edges.
 
+### Work From Canvas
+
+- Implemented ImageLab's file-action request as an opt-in editor API with an
+  on-by-default **Work From Canvas** switch when ports are configured. Consumers
+  receive the node ID, bubble direction, and named port and render the file panel.
+- Demonstrated source assignment and selected-node downloads in the image and
+  audio gallery. Each example has a bounded session library labeled
+  **Source A** through **Source Z**. Removing a file clears its assignments.
+  Either bubble on a source node opens its picker when no wire is armed.
+- The gallery checks the current graph, input data, and source revision before
+  offering a download. File data and assignments stay outside graph JSON.
+- Drag connections, Ctrl+click fan-out, and standalone file controls remain
+  available. File-enabled outgoing bubbles have a **Connect** button for tap and
+  keyboard wiring. See the [consumer guide](./docs/consumer-guide.md#work-from-canvas).
+- Verified in Chromium with Image blender. Assigned two files, reused one on
+  both branches, removed it to clear both assignments, checked stale-download
+  handling, downloaded a fresh PNG, and rewired a named port with Ctrl+click.
+- ImageLab adopted the API in its own app. A fresh ImageLab process opened the
+  source picker from the incoming connector, assigned Source A, and ran through
+  to an available PNG download. The framework suite passed 253 tests, and
+  ImageLab passed 91 tests.
+
 ### Audio mixer example
 
 - The Audio mixer gallery example feeds two independent WAV inputs into required ports `a` and `b`.

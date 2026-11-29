@@ -25,6 +25,11 @@
 .bubble { width: 22px; height: 22px; flex: none; border-radius: 50%;
   border: 2px solid currentColor; background: var(--st-background-color); }
 .port:hover .bubble, .port[aria-pressed="true"] .bubble { background: var(--st-primary-color); }
+.file-port { cursor: pointer; }
+.file-port .bubble { box-shadow: inset 0 0 0 3px var(--st-background-color);
+  background: var(--st-primary-color); }
+.wire-port { min-height: 32px; padding: 0 4px; border: 0; background: transparent;
+  color: inherit; text-decoration: underline; cursor: pointer; }
 
 
 .view-controls { display: flex; gap: 4px; margin-top: 4px; }

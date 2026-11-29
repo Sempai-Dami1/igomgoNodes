@@ -97,17 +97,38 @@ export default function ({ parentElement, data, setTriggerValue }) {
         const bubble = make("span", "bubble", button);
         make("span", "port-name", button).textContent = name;
         const port = { node, direction, name, button, bubble };
+        const file = node.files.find(item => item.direction === direction && item.port === name);
+        if (file) {
+          button.title = file.label;
+          button.classList.add("file-port");
+          button.setAttribute("aria-label", `${node.title} ${name}: ${file.label}`);
+        }
+        const openFile = () => send("file", { node: node.id, direction, port: name });
         ports.set(button, port);
         groups[direction].set(name, port);
         if (direction === "output") {
           button.setAttribute("aria-pressed", "false");
           listen(button, "pointerdown", event => start(event, { port }));
-          listen(button, "click", () => {
-            if (!suppressClick) arm(armed === port ? undefined : port);
+          listen(button, "click", event => {
+            if (suppressClick && event.detail !== 0) return;
+            if (file && !event.ctrlKey && !event.metaKey) {
+              arm(undefined);
+              openFile();
+            } else {
+              arm(armed === port ? undefined : port);
+            }
           });
+          if (file) {
+            const wire = make("button", "wire-port", group);
+            wire.type = "button";
+            wire.textContent = "Connect";
+            wire.setAttribute("aria-label", `Connect ${node.title} ${name}`);
+            listen(wire, "click", () => arm(armed === port ? undefined : port));
+          }
         } else {
           listen(button, "click", () => {
             if (armed) connect(armed, port);
+            else if (file) openFile();
           });
         }
       }

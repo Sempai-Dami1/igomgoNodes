@@ -1,6 +1,8 @@
 """Optional Streamlit graph editor; core never imports this package."""
 
 from .adapter import EditorAdapter
-from .editor import render_editor
+from .canvas import PortAction
+from .editor import CanvasFileActions, render_editor
+from .sources import SourceFiles
 
-__all__ = ["EditorAdapter", "render_editor"]
+__all__ = ["CanvasFileActions", "EditorAdapter", "PortAction", "SourceFiles", "render_editor"]

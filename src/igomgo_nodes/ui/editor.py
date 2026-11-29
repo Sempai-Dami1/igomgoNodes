@@ -9,7 +9,16 @@ import streamlit as st
 from igomgo_nodes.core import BaseNode, GraphPolicy, LoopPolicy, Position
 
 from .adapter import EditorAdapter
-from .canvas import render_canvas
+from .canvas import PortAction, render_canvas
+
+CanvasFileRenderer = Callable[[PortAction], None]
+CanvasFileActions = Mapping[tuple[str, Literal["input", "output"], str], CanvasFileRenderer]
+
+
+def _file_switch(key: str) -> None:
+    st.toggle("Work From Canvas", value=True, key=f"{key}_work_from_canvas")
+    if not st.session_state[f"{key}_work_from_canvas"]:
+        st.session_state.pop(f"{key}_canvas_file", None)
 
 
 def _action(editor: EditorAdapter, operation: Callable[[], None], message: str) -> None:
@@ -352,7 +361,13 @@ def _connections(editor: EditorAdapter, key: str) -> None:
                 )
 
 
-def _canvas(editor: EditorAdapter, key: str, *, selection_controls: bool = False) -> None:
+def _canvas(
+    editor: EditorAdapter,
+    key: str,
+    *,
+    selection_controls: bool = False,
+    file_actions: CanvasFileActions | None = None,
+) -> None:
     notice = st.empty()
     if selection_controls:
         st.caption("Select a node or connection, then use the matching delete button below.")
@@ -362,7 +377,41 @@ def _canvas(editor: EditorAdapter, key: str, *, selection_controls: bool = False
         "Drag an output bubble to an input. To add another connection, Ctrl+click "
         "the output and click the input, or tap the two bubbles on a phone."
     )
-    render_canvas(editor, f"{key}_canvas")
+    renderers: dict[tuple[str, str, str], CanvasFileRenderer] = {}
+    if file_actions and st.session_state.get(f"{key}_work_from_canvas", True):
+        for node in editor.graph.nodes:
+            spec = editor.registry.resolve(node.type_id).spec
+            for (type_id, direction, port), renderer in file_actions.items():
+                named_ports = spec.inputs if direction == "input" else spec.outputs
+                if type_id == node.type_id and any(item.name == port for item in named_ports):
+                    renderers[node.node_id, direction, port] = renderer
+    if renderers:
+        st.caption(
+            "Select a highlighted port for file actions. On touch, use Connect to start a wire."
+        )
+    request_key = f"{key}_canvas_file"
+
+    def open_file(event: PortAction) -> None:
+        st.session_state[request_key] = event
+
+    render_canvas(
+        editor,
+        f"{key}_canvas",
+        file_actions=dict.fromkeys(renderers, "Open file actions"),
+        on_file=open_file,
+    )
+    request = st.session_state.get(request_key)
+    if isinstance(request, PortAction):
+        renderer = renderers.get((request.node, request.direction, request.port))
+        if renderer is None:
+            st.session_state.pop(request_key, None)
+        else:
+            with st.container(border=True):
+                st.text(f"{request.node} · {request.port}")
+                if st.button("Close file actions", key=f"{key}_close_canvas_file"):
+                    st.session_state.pop(request_key, None)
+                    st.rerun()
+                renderer(request)
     if editor.notice is not None:
         level, message = editor.notice
         if level == "error":
@@ -444,21 +493,26 @@ def render_editor(
     *,
     key: str = "editor",
     section: Literal["all", "setup", "canvas", "node"] = "all",
+    file_actions: CanvasFileActions | None = None,
 ) -> None:
-    """Render the editor or one section; accepted edits update the session-owned graph."""
+    """Render editor controls and optional file panels keyed by type ID, direction, and port."""
     if section == "all":
         with st.sidebar:
             _palette(editor, key)
             _policy(editor, key)
-        _canvas(editor, key)
+            if file_actions:
+                _file_switch(key)
+        _canvas(editor, key, file_actions=file_actions)
         _node_controls(editor, key)
         _validation(editor, key)
     elif section == "setup":
         _palette(editor, key)
         _policy(editor, key)
+        if file_actions:
+            _file_switch(key)
         _notice(editor)
     elif section == "canvas":
-        _canvas(editor, key, selection_controls=True)
+        _canvas(editor, key, selection_controls=True, file_actions=file_actions)
         _validation(editor, key)
     elif section == "node":
         _notice(editor)

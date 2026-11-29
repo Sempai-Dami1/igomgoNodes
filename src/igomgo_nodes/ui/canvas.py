@@ -1,5 +1,6 @@
 """Named-port canvas backed by transactional editor actions."""
 
+from collections.abc import Callable, Mapping
 from pathlib import Path
 from typing import Annotated, Literal
 
@@ -31,7 +32,14 @@ class Select(BaseModel):
     id: str
 
 
-_EVENT = TypeAdapter(Annotated[Connect | Move | Select, Field(discriminator="kind")])
+class PortAction(BaseModel):
+    kind: Literal["file"]
+    node: str
+    direction: Literal["input", "output"]
+    port: str
+
+
+_EVENT = TypeAdapter(Annotated[Connect | Move | Select | PortAction, Field(discriminator="kind")])
 _ASSETS = Path(__file__).parent
 _component = component(
     "igomgo_named_port_canvas",
@@ -48,13 +56,27 @@ _component = component(
 )
 
 
-def apply_canvas_event(editor: EditorAdapter, raw: object) -> None:
+def apply_canvas_event(
+    editor: EditorAdapter,
+    raw: object,
+    *,
+    file_actions: Mapping[tuple[str, str, str], str] | None = None,
+    on_file: Callable[[PortAction], None] | None = None,
+) -> None:
     event = _EVENT.validate_python(raw)
     if isinstance(event, Connect):
         editor.connect(event.source, event.output, event.target, event.input)
         editor.select_node(event.source)
     elif isinstance(event, Move):
         editor.move_node(event.node, event.position)
+    elif isinstance(event, PortAction):
+        if (
+            on_file is None
+            or file_actions is None
+            or (event.node, event.direction, event.port) not in file_actions
+        ):
+            raise ValueError("File action is unavailable for this port")
+        on_file(event)
     elif event.kind == "node":
         editor.select_node(event.id)
     else:
@@ -65,15 +87,28 @@ def apply_canvas_event(editor: EditorAdapter, raw: object) -> None:
         editor.refresh_canvas()
 
 
-def render_canvas(editor: EditorAdapter, key: str) -> None:
+def render_canvas(
+    editor: EditorAdapter,
+    key: str,
+    *,
+    file_actions: Mapping[tuple[str, str, str], str] | None = None,
+    on_file: Callable[[PortAction], None] | None = None,
+) -> None:
     def on_action() -> None:
         try:
-            apply_canvas_event(editor, session_state[key]["action"])
+            apply_canvas_event(
+                editor, session_state[key]["action"], file_actions=file_actions, on_file=on_file
+            )
         except (ValueError, KeyError) as error:
             editor.notice = ("error", str(error))
         else:
             editor.notice = None
 
+    files_by_node: dict[str, list[dict[str, str]]] = {}
+    for (node_id, direction, port), label in (file_actions or {}).items():
+        files_by_node.setdefault(node_id, []).append(
+            {"direction": direction, "port": port, "label": label}
+        )
     nodes = []
     visuals = {node.id: node for node in editor.flow_state.nodes}
     for node in editor.graph.nodes:
@@ -90,6 +125,7 @@ def render_canvas(editor: EditorAdapter, key: str) -> None:
                 "background": background,
                 "inputs": [port.name for port in spec.inputs],
                 "outputs": [port.name for port in spec.outputs],
+                "files": files_by_node.get(node.node_id, []),
                 "selected": node.node_id == editor.selected_id,
             }
         )
