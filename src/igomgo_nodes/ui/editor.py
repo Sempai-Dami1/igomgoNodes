@@ -5,11 +5,11 @@ from collections.abc import Callable, Mapping
 from typing import Literal
 
 import streamlit as st
-from streamlit_flow import streamlit_flow
 
 from igomgo_nodes.core import BaseNode, GraphPolicy, LoopPolicy, Position
 
 from .adapter import EditorAdapter
+from .canvas import render_canvas
 
 
 def _action(editor: EditorAdapter, operation: Callable[[], None], message: str) -> None:
@@ -280,7 +280,7 @@ def _inspector(editor: EditorAdapter, key: str) -> None:
 
 def _connections(editor: EditorAdapter, key: str) -> None:
     st.subheader("Connections")
-    st.caption("Drag between single-port nodes. Use named ports here for multi-port nodes.")
+    st.caption("Connect named ports here or drag between their bubbles on the canvas.")
     sources = [
         node.node_id
         for node in editor.graph.nodes
@@ -358,25 +358,11 @@ def _canvas(editor: EditorAdapter, key: str, *, selection_controls: bool = False
         st.caption("Select a node or connection, then use the matching delete button below.")
     else:
         st.caption("Select a node or connection to inspect it.")
-    revision = editor.revision
-    selection = (editor.selected_id, editor.selected_edge_id)
-    state = streamlit_flow(
-        f"{key}_canvas_{editor.revision}",
-        editor.flow_state,
-        height=440,
-        fit_view=True,
-        get_node_on_click=True,
-        get_edge_on_click=True,
-        allow_new_edges=True,
+    st.caption(
+        "Drag an output bubble to an input. To add another connection, Ctrl+click "
+        "the output and click the input, or tap the two bubbles on a phone."
     )
-    try:
-        editor.accept_canvas(state)
-    except (ValueError, KeyError) as error:
-        editor.notice = ("error", str(error))
-        editor.refresh_canvas()
-        st.rerun()
-    if editor.revision != revision or selection != (editor.selected_id, editor.selected_edge_id):
-        st.rerun()
+    render_canvas(editor, f"{key}_canvas")
     if editor.notice is not None:
         level, message = editor.notice
         if level == "error":

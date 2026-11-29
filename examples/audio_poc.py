@@ -208,6 +208,31 @@ class FeedbackEcho(BaseNode):
         return {"data": values[0]}
 
 
+class AudioMixer(BaseNode):
+    spec = NodeSpec(
+        type_id="audio.mixer",
+        title="Audio mixer",
+        icon="audio-mixer",
+        category="Audio",
+        inputs=tuple(PortSpec(name=name, dtype="audio", min_connections=1) for name in ("a", "b")),
+        outputs=(PortSpec(name="data", dtype="audio"),),
+    )
+
+    def process(self, inputs: Mapping[str, object]) -> dict[str, object]:
+        a, b = inputs.get("a"), inputs.get("b")
+        if not isinstance(a, AudioBuffer) or not isinstance(b, AudioBuffer):
+            raise ValueError("Connect an audio buffer to each mixer input")
+        if a.sample_rate != b.sample_rate or a.samples.shape != b.samples.shape:
+            raise ValueError(
+                "Mixer inputs must have the same sample rate, length, and channel count"
+            )
+        return {
+            "data": AudioBuffer(
+                np.asarray(a.samples * 0.5 + b.samples * 0.5, dtype=np.float32), a.sample_rate
+            )
+        }
+
+
 class AudioOutput(BaseNode):
     spec = _spec("output", "WAV output", icon="wav-output")
 
@@ -261,3 +286,29 @@ def feedback_demo() -> tuple[Graph, NodeRegistry]:
         ),
         registry,
     )
+
+
+def mixer_sample_wav() -> bytes:
+    sample_rate = 16000
+    time = np.arange(sample_rate, dtype=np.float32) / sample_rate
+    samples = 0.25 * np.sin(2 * np.pi * 660 * time)
+    return encode_wav(AudioBuffer(samples[:, None].astype(np.float32), sample_rate))
+
+
+def mixer_demo() -> tuple[Graph, NodeRegistry]:
+    _, registry = demo()
+    registry.register(AudioMixer)
+    nodes = (
+        NodeInstance(node_id="input", type_id="audio.input"),
+        NodeInstance(node_id="input-b", type_id="audio.input", position=Position(y=170)),
+        NodeInstance(node_id="mixer", type_id="audio.mixer", position=Position(x=270, y=75)),
+        NodeInstance(node_id="output", type_id="audio.output", position=Position(x=500, y=75)),
+    )
+    edges = (
+        Edge(edge_id="mix-a", src_node="input", src_port="data", dst_node="mixer", dst_port="a"),
+        Edge(edge_id="mix-b", src_node="input-b", src_port="data", dst_node="mixer", dst_port="b"),
+        Edge(
+            edge_id="mix-out", src_node="mixer", src_port="data", dst_node="output", dst_port="data"
+        ),
+    )
+    return Graph(nodes=nodes, edges=edges), registry

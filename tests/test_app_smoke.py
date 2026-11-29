@@ -284,7 +284,9 @@ def test_node_settings_activate_a_drawn_direct_loopback() -> None:
     [
         ("Logic", "json", 1),
         ("Audio", "plotly_chart", 2),
+        ("Audio mixer", "plotly_chart", 3),
         ("Image", "image", 2),
+        ("Image blender", "image", 3),
         ("Electronics", "code", 1),
     ],
 )
@@ -296,12 +298,14 @@ def test_gallery_runs_generated_examples(name: str, element: str, count: int) ->
     assert not at.error
     assert any(message.value == "Run complete." for message in at.success)
     assert len(at.get(element)) == count
-    if name in ("Audio", "Image"):
+    if name in ("Audio", "Audio mixer", "Image", "Image blender"):
         assert len(at.get("download_button")) == 2
     else:
         assert len(at.get("download_button")) == 1
     if name == "Audio":
         assert len(at.get("audio")) == 2
+    if name == "Audio mixer":
+        assert len(at.get("audio")) == 3
     _button(at, "Add node").click().run()
     assert not at.exception
     assert any("Run again" in message.value for message in at.info)

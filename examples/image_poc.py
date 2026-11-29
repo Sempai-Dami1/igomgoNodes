@@ -66,10 +66,10 @@ def feedback_image(data: bytes) -> NDArray[np.uint8]:
     return np.asarray(image).copy()
 
 
-def _image(inputs: Mapping[str, object]) -> NDArray[np.uint8]:
-    value = inputs["data"]
+def _image(inputs: Mapping[str, object], port: str = "data") -> NDArray[np.uint8]:
+    value = inputs.get(port)
     if not isinstance(value, np.ndarray) or value.dtype != np.uint8 or value.ndim != 3:
-        raise ValueError("Connect an RGB uint8 image to the data input")
+        raise ValueError(f"Connect an RGB uint8 image to the {port} input")
     if value.shape[2] != 3:
         raise ValueError("The image must have three RGB channels")
     return value
@@ -145,6 +145,38 @@ class Invert(BaseNode):
         return {"data": 255 - _image(inputs)}
 
 
+class BlenderParams(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    blend: float = Field(
+        default=0.0,
+        ge=-1.0,
+        le=1.0,
+        allow_inf_nan=False,
+        description="-1 uses only A, 0 mixes equally, and 1 uses only B.",
+    )
+
+
+class ImageBlender(BaseNode):
+    spec = NodeSpec(
+        type_id="image.blender",
+        title="Image blender",
+        icon="image-blender",
+        category="Image",
+        inputs=tuple(PortSpec(name=name, dtype="image", min_connections=1) for name in ("a", "b")),
+        outputs=(PortSpec(name="data", dtype="image"),),
+    )
+    parameter_model = BlenderParams
+
+    def process(self, inputs: Mapping[str, object]) -> dict[str, object]:
+        params = BlenderParams.model_validate(self.params)
+        a, b = _image(inputs, "a"), _image(inputs, "b")
+        if a.shape != b.shape:
+            raise ValueError("Blender images must have the same width and height")
+        weight_b = (params.blend + 1) / 2
+        pixels = np.rint(a * (1 - weight_b) + b * weight_b).astype(np.uint8)
+        return {"data": pixels}
+
+
 class ImageOutput(BaseNode):
     spec = _spec("output", "PNG output", icon="image-output")
 
@@ -197,3 +229,37 @@ def feedback_demo() -> tuple[Graph, NodeRegistry]:
         ),
         registry,
     )
+
+
+def blender_sample_png() -> bytes:
+    y, x = np.indices((96, 128))
+    tiles = (x // 16 + y // 16) % 2
+    pixels = np.stack((245 - tiles * 160, 80 + tiles * 110, 65 + tiles * 150), axis=-1)
+    return encode_png(pixels.astype(np.uint8))
+
+
+def blender_demo() -> tuple[Graph, NodeRegistry]:
+    _, registry = demo()
+    registry.register(ImageBlender)
+    nodes = (
+        NodeInstance(node_id="input", type_id="image.input"),
+        NodeInstance(node_id="input-b", type_id="image.input", position=Position(y=170)),
+        NodeInstance(node_id="blender", type_id="image.blender", position=Position(x=270, y=75)),
+        NodeInstance(node_id="output", type_id="image.output", position=Position(x=500, y=75)),
+    )
+    edges = (
+        Edge(
+            edge_id="blend-a", src_node="input", src_port="data", dst_node="blender", dst_port="a"
+        ),
+        Edge(
+            edge_id="blend-b", src_node="input-b", src_port="data", dst_node="blender", dst_port="b"
+        ),
+        Edge(
+            edge_id="blend-out",
+            src_node="blender",
+            src_port="data",
+            dst_node="output",
+            dst_port="data",
+        ),
+    )
+    return Graph(nodes=nodes, edges=edges), registry

@@ -55,8 +55,8 @@ if __name__ == "__main__":
         with st.popover("Help", icon=":material/help:"):
             st.markdown(
                 "Choose an example, add nodes from the palette, and drag nodes or use the "
-                "inspector to move them. Connect single-port nodes on the canvas or use "
-                "Connections for named ports."
+                "inspector to move them. Drag between named output and input bubbles, "
+                "or use the Connections panel."
             )
             st.markdown(
                 "Enable graph feedback in the policy before creating a cycle, then select "

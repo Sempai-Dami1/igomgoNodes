@@ -62,6 +62,28 @@ _WAV_OUTPUT_SVG = """<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 180 72
 <path d="M110 39h20l7 7v17h-27z" fill="#30495a" stroke="#9bb6c3" stroke-width="2"/>
 <path d="M130 39v7h7m-22 5h16m-16 5h16" fill="none" stroke="#9bb6c3" stroke-width="2"/>
 </svg>"""
+_IMAGE_BLENDER_SVG = """<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 180 72">
+<rect x="1" y="1" width="178" height="70" rx="8" fill="#192633" stroke="#4c6575"/>
+<rect x="14" y="13" width="55" height="35" rx="5" fill="#5dd8cb"/>
+<rect x="35" y="25" width="55" height="35" rx="5" fill="#ec7da7"/>
+<path d="M35 30q0-5 5-5h29v18q0 5-5 5H35z" fill="#bbaff3"/>
+<path d="M99 36h20m-6-6 6 6-6 6" fill="none" stroke="#9bb6c3" stroke-width="3"/>
+<rect x="128" y="18" width="38" height="36" rx="5" fill="#bbaff3"/>
+<circle cx="154" cy="28" r="4" fill="#fff"/>
+<path d="M130 50l12-14 7 8 6-7 9 13z" fill="#635393"/>
+</svg>"""
+
+_AUDIO_MIXER_SVG = """<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 180 72">
+<rect x="1" y="1" width="178" height="70" rx="8" fill="#192633" stroke="#4c6575"/>
+<g fill="none" stroke-width="3" stroke-linecap="round" stroke-linejoin="round">
+ <path d="M12 21h9l5-8 7 16 6-8h18l16 15" stroke="#5dd8cb"/>
+ <path d="M12 51h9l5-8 7 16 6-8h18l16-15" stroke="#ec7da7"/>
+ <path d="M106 36h20l6-12 8 24 8-19 5 7h14" stroke="#6ac694"/>
+</g>
+<circle cx="89" cy="36" r="16" fill="#30495a" stroke="#9bb6c3" stroke-width="2"/>
+<path d="M82 32h14m-14 8h14" stroke="#fff" stroke-width="3" stroke-linecap="round"/>
+</svg>"""
+
 _AUDIO_GAIN_SVG = """<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 180 72">
 <rect x="1" y="1" width="178" height="70" rx="8" fill="#192633" stroke="#4c6575"/>
 <rect x="10" y="20" width="44" height="32" rx="4" fill="#30495a"/>
@@ -302,6 +324,8 @@ _BUILTIN_ICONS = {
     "feedback-echo": f'url("data:image/svg+xml,{quote(_FEEDBACK_ECHO_SVG)}")',
     "wav-input": f'url("data:image/svg+xml,{quote(_WAV_INPUT_SVG)}")',
     "wav-output": f'url("data:image/svg+xml,{quote(_WAV_OUTPUT_SVG)}")',
+    "image-blender": f'url("data:image/svg+xml,{quote(_IMAGE_BLENDER_SVG)}")',
+    "audio-mixer": f'url("data:image/svg+xml,{quote(_AUDIO_MIXER_SVG)}")',
     "audio-gain": f'url("data:image/svg+xml,{quote(_AUDIO_GAIN_SVG)}")',
     "audio-lowpass": f'url("data:image/svg+xml,{quote(_AUDIO_LOWPASS_SVG)}")',
     "audio-delay": f'url("data:image/svg+xml,{quote(_AUDIO_DELAY_SVG)}")',

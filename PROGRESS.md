@@ -104,3 +104,24 @@ Status legend: ⬜ not started · 🟨 in progress · ✅ done · ⏸ deferred
   [ImageLab handoff](./docs/imagelab-handoff.md) for consumer adoption.
 - The local ImageLab running-app check set an override, ran Feedback blur,
   and displayed iteration 3.
+
+### Named-port canvas connections
+
+- Drag from an output bubble to a named input. Ctrl+click or tap the output,
+  then click or tap the input to add another connection. Canvas connections use
+  the same transactional validation as the Connections panel.
+- Verified both Blend inputs can be deleted and recreated in a local browser
+  session using ImageLab node definitions. Verified Ctrl+click and touch fan-out,
+  and that exceeding the output limit preserves existing edges.
+
+### Audio mixer example
+
+- The Audio mixer gallery example feeds two independent WAV inputs into required ports `a` and `b`.
+- Mixes matching WAV buffers sample by sample with equal weights. Includes two generated samples and separate uploads.
+- The mixer icon shows two signals combining into one. Canvas cards place inputs on the
+  left, the icon and title in the center, and outputs on the right.
+
+### Image blender example
+
+- Two independent image sources feed required ports `a` and `b`. The blend value runs from A-only at -1 through equal weights at 0 to B-only at 1.
+- The gallery includes matching-size generated samples, separate uploads, and an icon showing two image layers combining.

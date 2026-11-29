@@ -6,12 +6,9 @@ Ideas parked here are **out of scope** until promoted into [PROGRESS.md](./PROGR
 - Literal tap-select-then-tap-empty-canvas placement: deferred by agreement because the
   ready-made Python API does not expose pane-tap coordinates. Phase 3 uses inspector
   coordinates and directional touch buttons instead.
-- Custom Streamlit component (React Flow / Rete.js) with per-port handles and client-side
-  rule enforcement
 - Focus-mode node navigation: double-click a node in Canvas to select it and open the
-  Node tab. The current canvas component does not expose a double-click event; evaluate
-  double-tap support separately when the canvas is replaced.
-- Edge rewiring gestures for a future custom canvas: double-click or double-tap a path and
+  Node tab. Evaluate a touch equivalent alongside desktop navigation.
+- Canvas edge rewiring gestures: double-click or double-tap a path and
   release without dragging to delete it. Hold the second press and drag to detach the
   destination while extending a new path from the original source to the pointer. Dropping
   on an empty area or invalid destination deletes the original connection; report invalid

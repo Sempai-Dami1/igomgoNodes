@@ -28,12 +28,13 @@ from . import audio_poc, electronics_poc, image_poc
 from .editor_demo import demo_graph, demo_registry
 
 BROWSER_STORE = BrowserFileStore()
+_AUDIO_EXAMPLES = ("Audio", "Audio mixer", "Audio feedback")
+_IMAGE_EXAMPLES = ("Image", "Image blender", "Image feedback")
+_TWO_INPUT_EXAMPLES = ("Audio mixer", "Image blender")
 EXAMPLES = (
     "Logic",
-    "Audio",
-    "Audio feedback",
-    "Image",
-    "Image feedback",
+    *_AUDIO_EXAMPLES,
+    *_IMAGE_EXAMPLES,
     "Electronics",
     "Electronics feedback",
 )
@@ -154,10 +155,14 @@ def example_graph(name: str) -> tuple[Graph, NodeRegistry]:
         return audio_poc.demo()
     if name == "Audio feedback":
         return audio_poc.feedback_demo()
+    if name == "Audio mixer":
+        return audio_poc.mixer_demo()
     if name == "Image":
         return image_poc.demo()
     if name == "Image feedback":
         return image_poc.feedback_demo()
+    if name == "Image blender":
+        return image_poc.blender_demo()
     if name == "Electronics":
         return electronics_poc.demo()
     if name == "Electronics feedback":
@@ -181,24 +186,32 @@ def feedback_image_input(data: bytes) -> NDArray[np.uint8]:
 
 
 @st.cache_data(max_entries=4, show_spinner=False)
-def run_example(name: str, document: str, data: bytes, feedback: tuple[str, ...]) -> RunResult:
+def run_example(
+    name: str, document: str, data: bytes, feedback: tuple[str, ...], data_b: bytes = b""
+) -> RunResult:
     _, registry = example_graph(name)
     graph = loads_graph(document, registry)
     inputs: dict[str, dict[str, object]] = {}
-    if name in ("Audio", "Audio feedback", "Image", "Image feedback"):
+    if name in (*_AUDIO_EXAMPLES, *_IMAGE_EXAMPLES):
         types = {node.node_id: node.type_id for node in graph.nodes}
-        domain = "audio" if name in ("Audio", "Audio feedback") else "image"
+        domain = "audio" if name in _AUDIO_EXAMPLES else "image"
         if types.get("input") != f"{domain}.input" or types.get("output") != f"{domain}.output":
             raise ValueError(
                 "Keep the demo's original input and output nodes to preview/export media"
             )
-        if name in ("Audio", "Audio feedback"):
+        if name in _AUDIO_EXAMPLES:
             payload = audio_input(data)
         elif name == "Image feedback":
             payload = feedback_image_input(data)
         else:
             payload = image_input(data)
         inputs["input"] = {"data": payload}
+        if name in _TWO_INPUT_EXAMPLES:
+            if types.get("input-b") != f"{domain}.input":
+                raise ValueError("Keep the original input B node to run this example")
+            inputs["input-b"] = {
+                "data": audio_input(data_b) if domain == "audio" else image_input(data_b)
+            }
     return Executor().run(graph, registry, inputs=inputs, feedback_edge_ids=frozenset(feedback))
 
 
@@ -222,13 +235,13 @@ def waveform(audio: audio_poc.AudioBuffer) -> go.Figure:
     return figure
 
 
-def _show_input(name: str, data: bytes) -> None:
-    if name in ("Audio", "Audio feedback"):
-        st.subheader("Input waveform")
+def _show_input(name: str, data: bytes, *, source: str = "") -> None:
+    if name in _AUDIO_EXAMPLES:
+        st.subheader(f"Input {source} waveform" if source else "Input waveform")
         audio = audio_input(data)
         st.plotly_chart(
             waveform(audio),
-            key="input_waveform",
+            key=f"input_waveform{source}",
             width="stretch",
             alt="Input audio waveform by channel",
         )
@@ -243,8 +256,8 @@ def _show_input(name: str, data: bytes) -> None:
                 "(300 ms apart, halving each time). "
                 "Output keeps the input length, so echoes beyond its end are truncated."
             )
-    elif name in ("Image", "Image feedback"):
-        st.subheader("Input image")
+    elif name in _IMAGE_EXAMPLES:
+        st.subheader(f"Input {source} image" if source else "Input image")
         st.image(
             feedback_image_input(data) if name == "Image feedback" else image_input(data),
             caption="Decoded RGB input",
@@ -272,7 +285,7 @@ def _show_result(name: str, result: RunResult) -> None:
         st.warning("Run stopped at timeout. Only completed passes are available.")
     else:
         st.success("Run complete.")
-    if name in ("Audio", "Audio feedback"):
+    if name in _AUDIO_EXAMPLES:
         value = result.outputs.get("output", {}).get("data")
         if value is None and result.timed_out:
             st.warning("No final WAV was completed.")
@@ -293,7 +306,7 @@ def _show_result(name: str, result: RunResult) -> None:
         encoded = audio_poc.encode_wav(value)
         st.audio(encoded, format="audio/wav", alt="Processed audio playback")
         st.download_button("Download output WAV", encoded, "igomgo-output.wav", mime="audio/wav")
-    elif name in ("Image", "Image feedback"):
+    elif name in _IMAGE_EXAMPLES:
         pixels = result.outputs.get("output", {}).get("data")
         if pixels is None and result.timed_out:
             st.warning("No final image was completed.")
@@ -367,7 +380,7 @@ def _show_result(name: str, result: RunResult) -> None:
         st.dataframe(rows, hide_index=True)
 
 
-def _setup() -> tuple[str, str, EditorAdapter, bytes, bool]:
+def _setup() -> tuple[str, str, EditorAdapter, bytes, bytes, bool]:
     name = st.selectbox(
         "Example",
         EXAMPLES,
@@ -420,11 +433,14 @@ def _setup() -> tuple[str, str, EditorAdapter, bytes, bool]:
             except (ValueError, KeyError, OSError) as error:
                 st.error(f"Graph not loaded: {error}")
     data = b""
+    data_b = b""
     using_sample = False
-    if name in ("Audio", "Audio feedback", "Image", "Image feedback"):
+    if name in (*_AUDIO_EXAMPLES, *_IMAGE_EXAMPLES):
+        label = "WAV input" if name in _AUDIO_EXAMPLES else "Image input"
+        file_types = ["wav"] if name in _AUDIO_EXAMPLES else ["png", "jpg", "jpeg"]
         upload = st.file_uploader(
-            "WAV input" if name in ("Audio", "Audio feedback") else "Image input",
-            type=["wav"] if name in ("Audio", "Audio feedback") else ["png", "jpg", "jpeg"],
+            f"{label} A" if name in _TWO_INPUT_EXAMPLES else label,
+            type=file_types,
             key=f"{name}_upload",
         )
         data = (
@@ -433,22 +449,45 @@ def _setup() -> tuple[str, str, EditorAdapter, bytes, bool]:
             else audio_poc.feedback_sample_wav()
             if name == "Audio feedback"
             else audio_poc.sample_wav()
-            if name == "Audio"
+            if name in ("Audio", "Audio mixer")
             else image_poc.feedback_sample_png()
             if name == "Image feedback"
             else image_poc.sample_png()
         )
-        using_sample = upload is None
-    return name, editor_key, editor, data, using_sample
+        using_sample = upload is None and name not in _TWO_INPUT_EXAMPLES
+        if name in _TWO_INPUT_EXAMPLES:
+            upload_b = st.file_uploader(f"{label} B", type=file_types, key=f"{name}_upload_b")
+            sample_b = (
+                audio_poc.mixer_sample_wav
+                if name == "Audio mixer"
+                else image_poc.blender_sample_png
+            )
+            data_b = upload_b.getvalue() if upload_b is not None else sample_b()
+            st.caption(
+                "Each empty upload uses its own sample. "
+                + (
+                    "Match WAV sample rate, length, and channels."
+                    if name == "Audio mixer"
+                    else "Use images with matching width and height."
+                )
+            )
+    return name, editor_key, editor, data, data_b, using_sample
 
 
-def _output(name: str, editor_key: str, editor: EditorAdapter, data: bytes) -> None:
+def _output(name: str, editor_key: str, editor: EditorAdapter, data: bytes, data_b: bytes) -> None:
     try:
-        _show_input(name, data)
+        if name in _TWO_INPUT_EXAMPLES:
+            _show_input(name, data, source="A")
+            _show_input(name, data_b, source="B")
+        else:
+            _show_input(name, data)
         document = dumps_graph(editor.graph)
         feedback = tuple(sorted(editor.feedback_edge_ids))
         fingerprint = hashlib.sha256(
-            document.encode("utf-8") + json.dumps(feedback).encode("utf-8") + data
+            document.encode("utf-8")
+            + json.dumps(feedback).encode("utf-8")
+            + hashlib.sha256(data).digest()
+            + hashlib.sha256(data_b).digest()
         ).hexdigest()
         request_key = f"{editor_key}_last_run"
         if st.button("Run graph", key=f"{editor_key}_run"):
@@ -459,7 +498,7 @@ def _output(name: str, editor_key: str, editor: EditorAdapter, data: bytes) -> N
             st.info("Graph or input changed. Run again to refresh the output.")
             return
         with st.spinner("Processing the consumer graph..."):
-            result = run_example(name, document, data, feedback)
+            result = run_example(name, document, data, feedback, data_b)
         _show_result(name, result)
     except (
         ValueError,
@@ -480,7 +519,7 @@ def render_gallery(*, focus: bool) -> None:
         )
         # Upload widgets remain mounted so Streamlit retains their files across tabs.
         with setup:
-            name, editor_key, editor, data, using_sample = _setup()
+            name, editor_key, editor, data, data_b, using_sample = _setup()
             render_editor(editor, key=editor_key, section="setup")
         if draft.open:
             with draft:
@@ -492,11 +531,11 @@ def render_gallery(*, focus: bool) -> None:
             with graph:
                 if using_sample:
                     st.caption("Using the generated sample. Upload a file to replace it.")
-                _output(name, editor_key, editor, data)
+                _output(name, editor_key, editor, data, data_b)
     else:
         with st.sidebar:
-            name, editor_key, editor, data, using_sample = _setup()
+            name, editor_key, editor, data, data_b, using_sample = _setup()
         if using_sample:
             st.caption("Using the generated sample. Upload a file to replace it.")
         render_editor(editor, key=editor_key)
-        _output(name, editor_key, editor, data)
+        _output(name, editor_key, editor, data, data_b)

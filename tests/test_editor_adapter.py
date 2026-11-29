@@ -8,6 +8,7 @@ from streamlit_flow.state import StreamlitFlowState
 from examples.editor_demo import demo_graph, demo_registry
 from igomgo_nodes.core import Edge, Graph, GraphPolicy, LoopPolicy, NodeInstance, Position
 from igomgo_nodes.ui import EditorAdapter
+from igomgo_nodes.ui.canvas import apply_canvas_event
 
 
 def test_canvas_round_trip_preserves_named_ports_parameters_and_positions() -> None:
@@ -361,6 +362,29 @@ def test_canvas_connections_with_multiple_ports_require_explicit_selection() -> 
     state.nodes.reverse()
     editor.accept_canvas(state)
     assert editor.graph.edges[0].dst_port == "b"
+
+
+def test_named_canvas_event_preserves_edges_and_validates_each_destination() -> None:
+    editor = EditorAdapter(
+        Graph(
+            nodes=(
+                NodeInstance(node_id="source", type_id="logic.constant"),
+                NodeInstance(node_id="and", type_id="logic.and"),
+            )
+        ),
+        demo_registry(),
+    )
+    event = {"kind": "connect", "source": "source", "output": "value", "target": "and"}
+    apply_canvas_event(editor, {**event, "input": "a"})
+    first = editor.graph.edges[0]
+    apply_canvas_event(editor, {**event, "input": "b"})
+    assert editor.graph.edges[0] == first
+    assert [edge.dst_port for edge in editor.graph.edges] == ["a", "b"]
+
+    before = editor.graph
+    with pytest.raises(ValueError, match="unknown input port"):
+        apply_canvas_event(editor, {**event, "input": "missing"})
+    assert editor.graph == before
 
 
 def test_canvas_deletion_removes_attached_edges_and_rejects_unknown_nodes() -> None:

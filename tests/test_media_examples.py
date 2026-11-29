@@ -13,6 +13,60 @@ from examples.editor_demo import demo_graph, demo_registry
 from examples.gallery import waveform
 from igomgo_nodes.core import Executor, GraphPolicy, LoopPolicy
 from igomgo_nodes.core.executor import MAX_CAPTURE_BYTES
+from igomgo_nodes.ui import EditorAdapter
+from igomgo_nodes.ui.canvas import apply_canvas_event
+
+
+@pytest.mark.parametrize(("blend", "expected"), [(-1.0, 20), (-0.5, 60), (0.0, 100), (1.0, 180)])
+def test_image_blender_weights_named_inputs(blend: float, expected: int) -> None:
+    graph, registry = image_poc.blender_demo()
+    editor = EditorAdapter(graph, registry)
+    editor.update_params("blender", {"blend": blend})
+    a = np.full((2, 3, 3), 20, dtype=np.uint8)
+    b = np.full_like(a, 180)
+    result = Executor().run(
+        editor.graph, registry, inputs={"input": {"data": a}, "input-b": {"data": b}}
+    )
+    np.testing.assert_array_equal(result.outputs["output"]["data"], np.full_like(a, expected))
+
+
+def test_image_blender_rejects_invalid_weight_and_mismatched_sizes() -> None:
+    with pytest.raises(ValidationError):
+        image_poc.BlenderParams(blend=1.1)
+    blender = image_poc.ImageBlender("blender")
+    with pytest.raises(ValueError, match="same width and height"):
+        blender.process(
+            {"a": np.zeros((2, 2, 3), dtype=np.uint8), "b": np.zeros((2, 3, 3), dtype=np.uint8)}
+        )
+
+
+def test_audio_mixer_reconnects_two_required_inputs_and_averages_samples() -> None:
+    graph, registry = audio_poc.mixer_demo()
+    editor = EditorAdapter(graph, registry)
+    editor.disconnect("mix-a")
+    editor.disconnect("mix-b")
+    for source, port in (("input", "a"), ("input-b", "b")):
+        with pytest.raises(ValueError, match="minimum is 1"):
+            editor.graph.validate_connections(registry)
+        apply_canvas_event(
+            editor,
+            {
+                "kind": "connect",
+                "source": source,
+                "output": "data",
+                "target": "mixer",
+                "input": port,
+            },
+        )
+    a = audio_poc.AudioBuffer(np.array([[0.5], [-0.25]], dtype=np.float32), 16000)
+    b = audio_poc.AudioBuffer(np.array([[-0.5], [0.75]], dtype=np.float32), 16000)
+    result = Executor().run(
+        editor.graph, registry, inputs={"input": {"data": a}, "input-b": {"data": b}}
+    )
+    mixed = result.outputs["output"]["data"]
+    assert isinstance(mixed, audio_poc.AudioBuffer)
+    np.testing.assert_array_equal(mixed.samples, [[0], [0.25]])
+    assert mixed.sample_rate == a.sample_rate
 
 
 def test_audio_chain_runs_and_exports_matching_wav_shape() -> None:
