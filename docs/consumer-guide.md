@@ -256,3 +256,60 @@ nodes disappear. Clear the bindings and any open file panel when replacing a
 graph. The gallery demonstrates combining `SourceFiles.revision` with the
 graph and standalone input fingerprints to reject stale downloads. All file
 data and assignments stay in the session.
+
+### Canvas controls and composites
+
+With **Work From Canvas** on, the canvas offers Clear, Add, Edit, Analyze,
+and Clone. Analyze shows named port definitions, attached connections, and
+graph validation. Clone copies the selected node's parameters and starts with
+no connections or custom loop iteration limit.
+
+Both composite actions validate the graph before asking for a name. **InUse**
+keeps one instance on the canvas. **Archive** clears the canvas and keeps the
+type available in Add Node. Composite definitions belong to the editor's
+registry. Use `editor.registry` after creating or opening a composite.
+
+Unconnected optional single-value inputs become composite inputs. Terminal
+outputs become composite outputs. An output used only by a feedback boundary
+also qualifies. Port names use `node_id.port_name`. Supply data to exposed inputs
+using the composite instance ID and read the results by the exposed output
+names. For example, an inner `input.data` port maps to
+`inputs={composite_id: {"input.data": pixels}}`. Composites retain their
+internal parameters and bounded feedback policy. The executor applies the
+shortest applicable timeout to the full run and returns exposed outputs from
+the completed composite.
+
+Pass the registry when saving and pass the loaded definitions when restoring.
+Editor files with a catalog include archived composites, even on an empty
+canvas. The catalog stores graph configuration and feedback boundaries.
+Applications supply file contents separately at runtime.
+
+```python
+payload = store.serialize(editor.graph, editor.feedback_edge_ids, registry=editor.registry)
+document = store.deserialize(payload, editor.registry)
+editor.replace_graph(
+    document.graph,
+    frozenset(document.feedback_edge_ids),
+    composites=document.composites,
+)
+```
+
+Consumers that rebuild a registry for each cached run can use
+`registry.with_composites(document.composites)` before execution. Register the
+same trusted application node types before loading. File pickers and download
+handlers can use the composite spec to discover the named image inputs and
+outputs.
+
+
+Select a composite and choose **Edit Composite Node** to open its graph in a
+modal canvas. Select another composite inside it and use the same button to
+edit the nested graph. **Save to parent** stages the nested changes in the
+parent draft. **Save composite** applies the draft to every instance of the
+edited types in that editor. Canceling the top-level modal discards all staged
+changes. Save validates the edited graph, dependent composites, and existing
+canvas connections. A change that breaks an existing wire or creates a recursive
+definition leaves the draft open for repair.
+
+Cached runs and output freshness checks should include the composite catalog.
+Editing a composite preserves its type ID and can change results even when the
+outer graph JSON is identical.

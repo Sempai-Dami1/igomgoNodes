@@ -18,18 +18,16 @@ from igomgo_nodes.core import (
     Graph,
     NodeRegistry,
     RunResult,
-    dumps_graph,
-    loads_graph,
 )
 from igomgo_nodes.storage import BrowserFileStore
 from igomgo_nodes.ui import CanvasFileActions, EditorAdapter, PortAction, SourceFiles, render_editor
 
-from . import audio_poc, electronics_poc, image_poc
+from . import audio_poc, composite_poc, electronics_poc, image_poc
 from .editor_demo import demo_graph, demo_registry
 
 BROWSER_STORE = BrowserFileStore()
-_AUDIO_EXAMPLES = ("Audio", "Audio mixer", "Audio feedback")
-_IMAGE_EXAMPLES = ("Image", "Image blender", "Image feedback")
+_AUDIO_EXAMPLES = ("Audio", "Audio mixer", "Audio feedback", *composite_poc.AUDIO_EXAMPLES)
+_IMAGE_EXAMPLES = ("Image", "Image blender", "Image feedback", *composite_poc.IMAGE_EXAMPLES)
 _TWO_INPUT_EXAMPLES = ("Audio mixer", "Image blender")
 _MEDIA_ERRORS = (ValueError, KeyError, OSError, sf.LibsndfileError, Image.DecompressionBombError)
 EXAMPLES = (
@@ -149,7 +147,11 @@ _FRAME_PLAYER = component_v2(
 )
 
 
-def example_graph(name: str) -> tuple[Graph, NodeRegistry]:
+def example_graph(name: str, *, include_composites: bool = True) -> tuple[Graph, NodeRegistry]:
+    if name in composite_poc.AUDIO_EXAMPLES:
+        return composite_poc.audio(name, include_composites=include_composites)
+    if name in composite_poc.IMAGE_EXAMPLES:
+        return composite_poc.image(name, include_composites=include_composites)
     if name == "Logic":
         return demo_graph(), demo_registry()
     if name == "Audio":
@@ -169,6 +171,16 @@ def example_graph(name: str) -> tuple[Graph, NodeRegistry]:
     if name == "Electronics feedback":
         return electronics_poc.feedback_demo()
     raise ValueError(f"Unknown example: {name}")
+
+
+def restore_example(name: str, payload: bytes) -> EditorAdapter:
+    _, registry = example_graph(name, include_composites=False)
+    document = BROWSER_STORE.deserialize(payload, registry)
+    editor = EditorAdapter(Graph(), registry)
+    editor.replace_graph(
+        document.graph, frozenset(document.feedback_edge_ids), composites=document.composites
+    )
+    return editor
 
 
 @st.cache_data(max_entries=4, show_spinner=False)
@@ -203,8 +215,11 @@ def run_example(
     data_b: bytes = b"",
     assigned: dict[tuple[str, str], bytes] | None = None,
 ) -> RunResult:
-    _, registry = example_graph(name)
-    graph = loads_graph(document, registry)
+    _, registry = example_graph(name, include_composites=False)
+    loaded = BROWSER_STORE.deserialize(document.encode("utf-8"), registry)
+    graph = loaded.graph
+    if loaded.composites:
+        registry = registry.with_composites(loaded.composites)
     inputs: dict[str, dict[str, object]] = {}
     if name in (*_AUDIO_EXAMPLES, *_IMAGE_EXAMPLES):
         types = {node.node_id: node.type_id for node in graph.nodes}
@@ -407,11 +422,15 @@ def _setup() -> tuple[str, str, EditorAdapter, bytes, bytes, bool]:
             editor.set_feedback_edges(frozenset({audio_poc.FEEDBACK_EDGE_ID}))
         elif name == "Electronics feedback":
             editor.set_feedback_edges(frozenset({electronics_poc.FEEDBACK_EDGE_ID}))
+        if name in (*composite_poc.AUDIO_EXAMPLES, *composite_poc.IMAGE_EXAMPLES):
+            editor.select_node("composite")
         st.session_state[editor_key] = editor
     editor: EditorAdapter = st.session_state[editor_key]
     st.subheader("Graph file")
     try:
-        graph_file = BROWSER_STORE.serialize(editor.graph, editor.feedback_edge_ids)
+        graph_file = BROWSER_STORE.serialize(
+            editor.graph, editor.feedback_edge_ids, registry=editor.registry
+        )
     except (ValueError, KeyError) as error:
         graph_file = None
         st.error(f"Cannot save this graph: {error}")
@@ -436,8 +455,8 @@ def _setup() -> tuple[str, str, EditorAdapter, bytes, bytes, bool]:
         uploaded_hash = hashlib.sha256(uploaded_bytes).hexdigest()
         if st.session_state.get(loaded_hash_key) != uploaded_hash:
             try:
-                document = BROWSER_STORE.deserialize(uploaded_bytes, editor.registry)
-                editor.replace_graph(document.graph, frozenset(document.feedback_edge_ids))
+                editor = restore_example(name, uploaded_bytes)
+                st.session_state[editor_key] = editor
                 st.session_state[loaded_hash_key] = uploaded_hash
                 st.session_state.pop(f"{editor_key}_last_run", None)
                 st.session_state.pop(f"{editor_key}_canvas_file", None)
@@ -461,9 +480,9 @@ def _setup() -> tuple[str, str, EditorAdapter, bytes, bytes, bool]:
             upload.getvalue()
             if upload is not None
             else audio_poc.feedback_sample_wav()
-            if name == "Audio feedback"
+            if name in ("Audio feedback", composite_poc.AUDIO_LEVEL_2)
             else audio_poc.sample_wav()
-            if name in ("Audio", "Audio mixer")
+            if name in _AUDIO_EXAMPLES
             else image_poc.feedback_sample_png()
             if name == "Image feedback"
             else image_poc.sample_png()
@@ -526,7 +545,9 @@ def _source_library(name: str, key: str, sources: SourceFiles) -> None:
 def _run_context(
     editor: EditorAdapter, data: bytes, data_b: bytes, source_revision: int
 ) -> tuple[str, tuple[str, ...], str]:
-    document = dumps_graph(editor.graph)
+    document = BROWSER_STORE.serialize(
+        editor.graph, editor.feedback_edge_ids, registry=editor.registry
+    ).decode("utf-8")
     feedback = tuple(sorted(editor.feedback_edge_ids))
     fingerprint = hashlib.sha256(
         document.encode("utf-8")

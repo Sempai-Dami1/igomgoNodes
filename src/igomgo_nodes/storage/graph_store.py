@@ -9,7 +9,7 @@ from typing import Literal, Protocol, cast, runtime_checkable
 
 from pydantic import BaseModel, ConfigDict, field_validator, model_validator
 
-from igomgo_nodes.core import Graph, NodeRegistry, dumps_graph, loads_graph
+from igomgo_nodes.core import CompositeDefinition, Graph, NodeRegistry, dumps_graph, loads_graph
 from igomgo_nodes.core.serialization import SCHEMA_VERSION, validate_graph_document
 
 MAX_EDITOR_FILE_BYTES = 25 * 1024 * 1024
@@ -24,14 +24,15 @@ class GraphDocument(BaseModel):
     model_config = ConfigDict(extra="forbid", frozen=True)
 
     format: Literal["igomgo.editor-graph"]
-    format_version: Literal[1]
+    format_version: Literal[1, 2]
     graph: Graph
     feedback_edge_ids: tuple[str, ...] = ()
+    composites: tuple[CompositeDefinition, ...] = ()
 
     @field_validator("format_version", mode="before")
     @classmethod
     def require_integer_version(cls, value: object) -> object:
-        if type(value) is not int or value != EDITOR_FILE_VERSION:
+        if type(value) is not int or value not in (EDITOR_FILE_VERSION, 2):
             raise ValueError(f"Unsupported editor file version: {value!r}")
         return value
 
@@ -58,6 +59,12 @@ class GraphDocument(BaseModel):
             or self.graph.schema_version != SCHEMA_VERSION
         ):
             raise ValueError(f"Graph schema_version must be integer {SCHEMA_VERSION}")
+        if self.composites and self.format_version != 2:
+            raise ValueError("Composite definitions require editor file version 2")
+        if len({item.type_id for item in self.composites}) != len(self.composites):
+            raise ValueError("Composite type IDs must be unique")
+        for item in self.composites:
+            dumps_graph(item.graph)
         if len(set(self.feedback_edge_ids)) != len(self.feedback_edge_ids):
             raise ValueError("Feedback edge IDs must be unique")
         known_ids = {edge.edge_id for edge in self.graph.edges}
@@ -100,16 +107,26 @@ def _finite_float(value: str) -> float:
 class BrowserFileStore:
     """Convert editor documents to and from bytes for Streamlit download/upload widgets."""
 
-    def serialize(self, graph: Graph, feedback_edge_ids: frozenset[str] = frozenset()) -> bytes:
+    def serialize(
+        self,
+        graph: Graph,
+        feedback_edge_ids: frozenset[str] = frozenset(),
+        *,
+        registry: NodeRegistry | None = None,
+    ) -> bytes:
+        composites = registry.composite_definitions() if registry is not None else ()
         graph_json = dumps_graph(graph)
         document = GraphDocument(
             format=EDITOR_FILE_FORMAT,
-            format_version=EDITOR_FILE_VERSION,
+            format_version=2 if composites else EDITOR_FILE_VERSION,
             graph=graph,
             feedback_edge_ids=tuple(sorted(feedback_edge_ids)),
+            composites=composites,
         )
         value = document.model_dump(mode="json", warnings="error")
         value["graph"] = json.loads(graph_json)
+        if not composites:
+            del value["composites"]
         try:
             payload = json.dumps(value, ensure_ascii=True, allow_nan=False, indent=2).encode(
                 "utf-8"
@@ -151,7 +168,10 @@ class BrowserFileStore:
             self._validate_node_parameters(document, registry)
             return document
         document = GraphDocument.model_validate(value)
-        self._validate_node_parameters(document, registry)
+        candidate = (
+            registry.with_composites(document.composites) if document.composites else registry
+        )
+        self._validate_node_parameters(document, candidate)
         return document
 
     @staticmethod

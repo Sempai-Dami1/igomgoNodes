@@ -9,6 +9,7 @@ from streamlit_flow.elements import StreamlitFlowEdge, StreamlitFlowNode
 from streamlit_flow.state import StreamlitFlowState
 
 from igomgo_nodes.core import Edge, Graph, GraphPolicy, NodeInstance, NodeRegistry, Position
+from igomgo_nodes.core.composite import CompositeDefinition
 from igomgo_nodes.core.unroll import MAX_EXPANDED_EDGES, MAX_EXPANDED_NODES
 
 _FEEDBACK_BLUR_SVG = """<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 180 72">
@@ -362,10 +363,10 @@ class EditorAdapter:
         self._validate(graph)
         self.flow_state = self._to_flow()
 
-    def _validate(self, graph: Graph) -> None:
+    def _validate(self, graph: Graph, *, registry: NodeRegistry | None = None) -> None:
         if len(graph.nodes) > MAX_EXPANDED_NODES or len(graph.edges) > MAX_EXPANDED_EDGES:
             raise ValueError("Editor graph exceeds the node or edge limit")
-        graph.validate_connections(self.registry, require_minimums=False)
+        graph.validate_connections(registry or self.registry, require_minimums=False)
         graph.validate_feedback()
 
     def _to_flow(self) -> StreamlitFlowState:
@@ -457,6 +458,44 @@ class EditorAdapter:
             self.selected_edge_id = None
         self.feedback_edge_ids &= frozenset(edge.edge_id for edge in edges)
         self.refresh_canvas()
+
+    def open_composite(self, type_id: str) -> "EditorAdapter":
+        definition = self.registry.composite(type_id)
+        if definition is None:
+            raise ValueError(f"Unknown composite: {type_id}")
+        draft = EditorAdapter(definition.graph.model_copy(deep=True), self.registry)
+        draft.set_feedback_edges(definition.feedback_edge_ids)
+        return draft
+
+    def save_composite(self, type_id: str, draft: "EditorAdapter") -> None:
+        original = self.registry.composite(type_id)
+        if original is None:
+            raise ValueError(f"Unknown composite: {type_id}")
+        definition = CompositeDefinition(
+            type_id=type_id,
+            title=original.title,
+            graph=draft.graph,
+            feedback_edge_ids=draft.feedback_edge_ids,
+        )
+        registry = draft.registry.with_updated_composite(definition)
+        self._validate(self.graph, registry=registry)
+        self.registry = registry
+        self.refresh_canvas()
+
+    def validate_composite(self) -> None:
+        CompositeDefinition.create("Composite", self.graph, self.feedback_edge_ids).node_type(
+            self.registry
+        )
+
+    def make_composite(self, name: str, *, keep_instance: bool) -> None:
+        definition = CompositeDefinition.create(name, self.graph, self.feedback_edge_ids)
+        instance = NodeInstance(
+            node_id=uuid4().hex, type_id=definition.type_id, position=Position(x=80, y=180)
+        )
+        replacement = Graph(nodes=(instance,) if keep_instance else (), policy=self.graph.policy)
+        self.replace_graph(replacement, composites=(definition,))
+        if keep_instance:
+            self.select_node(instance.node_id)
 
     def add_node(self, type_id: str, params: Mapping[str, object] | None = None) -> None:
         node_type = self.registry.resolve(type_id)
@@ -563,15 +602,23 @@ class EditorAdapter:
         self.feedback_edge_ids = edge_ids
         self.refresh_canvas()
 
-    def replace_graph(self, graph: Graph, feedback_edge_ids: frozenset[str] = frozenset()) -> None:
-        self._validate(graph)
+    def replace_graph(
+        self,
+        graph: Graph,
+        feedback_edge_ids: frozenset[str] = frozenset(),
+        *,
+        composites: tuple[CompositeDefinition, ...] = (),
+    ) -> None:
+        registry = self.registry.with_composites(composites) if composites else self.registry
+        self._validate(graph, registry=registry)
         for node in graph.nodes:
-            self.registry.resolve(node.type_id).validate_params(node.params)
+            registry.resolve(node.type_id).validate_params(node.params)
         edge_ids = frozenset(edge.edge_id for edge in graph.edges)
         if not feedback_edge_ids <= edge_ids:
             raise ValueError("Feedback edge IDs must reference edges in the graph")
         if feedback_edge_ids:
             graph.unroll(feedback_edge_ids=feedback_edge_ids)
+        self.registry = registry
         self.graph = graph
         self.selected_id = None
         self.selected_edge_id = None

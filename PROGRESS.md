@@ -136,6 +136,31 @@ Status legend: ⬜ not started · 🟨 in progress · ✅ done · ⏸ deferred
   to an available PNG download. The framework suite passed 253 tests, and
   ImageLab passed 91 tests.
 
+- Implemented the expanded ImageLab request in the framework. Work From Canvas
+  now offers Clear, Add, Edit, Analyze, Clone, and both composite actions.
+  Composite ports derive from the graph boundary, and editor file version 2
+  preserves the composite catalog when saved with the registry. Existing editor
+  files still load. See the [consumer guide](./docs/consumer-guide.md#canvas-controls-and-composites)
+  for application wiring.
+
+- Added **Edit Composite Node** with a modal canvas and nested editing.
+  Nested saves stage changes in the parent draft. The top-level save preserves
+  type IDs and validates dependent graphs and existing wires before applying
+  the changes.
+
+- 2026-11-29 checkpoint. The project owner confirmed the expanded Work From
+  Canvas controls and editing both Level 1 and nested composites. All four
+  gallery presets ran in Streamlit. The framework suite passed 265 tests,
+  and Ruff and Pyright passed.
+
+### Composite gallery examples
+
+- Added runnable Level 1 and Level 2 composites for audio and images. Filtered
+  Echo nests Tone Shaper. Soft Monochrome Blend combines its nested processed
+  branch with the original image.
+- Gallery downloads and browser workspace saves include composite definitions.
+  The run fingerprint includes the catalog so nested edits refresh results.
+
 ### Audio mixer example
 
 - The Audio mixer gallery example feeds two independent WAV inputs into required ports `a` and `b`.

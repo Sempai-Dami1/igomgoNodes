@@ -2,11 +2,13 @@
 
 import json
 from collections.abc import Callable, Mapping
+from dataclasses import dataclass, field
 from typing import Literal
+from uuid import uuid4
 
 import streamlit as st
 
-from igomgo_nodes.core import BaseNode, GraphPolicy, LoopPolicy, Position
+from igomgo_nodes.core import BaseNode, Graph, GraphPolicy, LoopPolicy, NodeInstance, Position
 
 from .adapter import EditorAdapter
 from .canvas import PortAction, render_canvas
@@ -19,6 +21,7 @@ def _file_switch(key: str) -> None:
     st.toggle("Work From Canvas", value=True, key=f"{key}_work_from_canvas")
     if not st.session_state[f"{key}_work_from_canvas"]:
         st.session_state.pop(f"{key}_canvas_file", None)
+        st.session_state.pop(f"{key}_canvas_panel", None)
 
 
 def _action(editor: EditorAdapter, operation: Callable[[], None], message: str) -> None:
@@ -162,6 +165,20 @@ def _policy(editor: EditorAdapter, key: str) -> None:
     st.caption("Feedback is one graph-wide permission. Runs are always a finite virtual spiral.")
 
 
+def _edit_parameters(editor: EditorAdapter, node: NodeInstance, key: str) -> None:
+    node_type = editor.registry.resolve(node.type_id)
+    with st.form(f"{key}_params_{node.node_id}_{editor.revision}"):
+        fields, json_fields = _parameter_fields(
+            node_type, node.params, f"{key}_param_{node.node_id}_{editor.revision}"
+        )
+        if st.form_submit_button("Apply parameters"):
+            _action(
+                editor,
+                lambda: editor.update_params(node.node_id, _parse_parameters(fields, json_fields)),
+                "Parameters updated.",
+            )
+
+
 def _inspector(editor: EditorAdapter, key: str) -> None:
     st.subheader("Inspector")
     ids = [node.node_id for node in editor.graph.nodes]
@@ -192,16 +209,7 @@ def _inspector(editor: EditorAdapter, key: str) -> None:
     limit = node_type.input_connection_limit(node_type.validate_params(node.params))
     if limit is not None:
         st.caption(f"Maximum incoming connections: {limit} (including direct loopbacks)")
-    with st.form(f"{key}_params_{node.node_id}_{editor.revision}"):
-        fields, json_fields = _parameter_fields(
-            node_type, node.params, f"{key}_param_{node.node_id}_{editor.revision}"
-        )
-        if st.form_submit_button("Apply parameters"):
-            _action(
-                editor,
-                lambda: editor.update_params(node.node_id, _parse_parameters(fields, json_fields)),
-                "Parameters updated.",
-            )
+    _edit_parameters(editor, node, key)
     direct_edges = [
         edge
         for edge in editor.graph.edges
@@ -361,14 +369,129 @@ def _connections(editor: EditorAdapter, key: str) -> None:
                 )
 
 
+def _validate_run_graph(editor: EditorAdapter) -> None:
+    editor.graph.validate_connections(editor.registry)
+    editor.graph.validate_feedback()
+    editor.graph.unroll(feedback_edge_ids=editor.feedback_edge_ids)
+    for node in editor.graph.nodes:
+        editor.registry.resolve(node.type_id).validate_params(node.params)
+
+
+def _canvas_controls(
+    editor: EditorAdapter, key: str, on_edit_composite: Callable[[str], None]
+) -> None:
+    panel_key = f"{key}_canvas_panel"
+    selected = editor.selected_id
+    toolbar = st.container(horizontal=True)
+    if toolbar.button("Clear Canvas", key=f"{key}_clear_canvas", disabled=not editor.graph.nodes):
+        st.session_state.pop(panel_key, None)
+        _action(
+            editor,
+            lambda: editor.replace_graph(Graph(policy=editor.graph.policy)),
+            "Canvas cleared.",
+        )
+    if toolbar.button("Add Node", key=f"{key}_canvas_add"):
+        st.session_state[panel_key] = ("add", None)
+    for action in ("Edit Node", "Analyze Node"):
+        if toolbar.button(action, key=f"{key}_{action}", disabled=selected is None):
+            st.session_state[panel_key] = (action, selected)
+    if toolbar.button("Clone Node", key=f"{key}_clone", disabled=selected is None) and selected:
+        node = editor.node(selected)
+        _action(editor, lambda: editor.add_node(node.type_id, node.params), "Node cloned.")
+    composite = editor.node(selected).type_id if selected is not None else None
+    if (
+        toolbar.button(
+            "Edit Composite Node",
+            key=f"{key}_edit_composite",
+            disabled=composite is None or editor.registry.composite(composite) is None,
+        )
+        and composite is not None
+    ):
+        on_edit_composite(composite)
+    for mode in ("InUse", "Archive"):
+        if toolbar.button(f"Make Composite: {mode}", key=f"{key}_composite_{mode}"):
+            st.session_state.pop(panel_key, None)
+            try:
+                editor.validate_composite()
+            except (ValueError, KeyError) as error:
+                st.error(f"Fix the graph before making a composite. {error}")
+            else:
+                st.session_state[panel_key] = (mode, editor.revision)
+
+    panel, target = st.session_state.get(panel_key, (None, None))
+    if panel is None or (panel in ("Edit Node", "Analyze Node") and target != selected):
+        st.session_state.pop(panel_key, None)
+        return
+    if st.button("Cancel", key=f"{key}_cancel_canvas_panel"):
+        st.session_state.pop(panel_key, None)
+        st.rerun()
+    if panel == "add":
+        types = {item.spec.type_id: item.spec for item in editor.registry.node_types()}
+        choice = st.selectbox(
+            "Node type",
+            tuple(types),
+            index=None,
+            format_func=lambda type_id: f"{types[type_id].category} / {types[type_id].title}",
+            key=f"{key}_canvas_node_type",
+        )
+        if choice is not None:
+            try:
+                editor.add_node(choice)
+            except (ValueError, KeyError) as error:
+                st.error(str(error))
+            else:
+                st.session_state.pop(panel_key, None)
+                st.rerun()
+    elif panel in ("InUse", "Archive"):
+        if target != editor.revision:
+            st.session_state.pop(panel_key, None)
+            st.info("The canvas changed. Choose a composite action again.")
+            return
+        with st.form(f"{key}_name_composite"):
+            name = st.text_input("Composite name", max_chars=100)
+            if st.form_submit_button("Create composite"):
+                try:
+                    editor.make_composite(name, keep_instance=panel == "InUse")
+                except (ValueError, KeyError) as error:
+                    st.error(str(error))
+                else:
+                    st.session_state.pop(panel_key, None)
+                    st.rerun()
+    elif selected is not None:
+        node = editor.node(selected)
+        if panel == "Edit Node":
+            _edit_parameters(editor, node, f"{key}_canvas_edit")
+        else:
+            try:
+                _validate_run_graph(editor)
+            except (ValueError, KeyError) as error:
+                st.error(str(error))
+            else:
+                st.success("Graph is valid, including feedback boundaries.")
+            spec = editor.registry.resolve(node.type_id).spec
+            st.write("Inputs", [port.model_dump() for port in spec.inputs])
+            st.write("Outputs", [port.model_dump() for port in spec.outputs])
+            st.write(
+                "Connections",
+                [
+                    f"{edge.src_node}.{edge.src_port} ? {edge.dst_node}.{edge.dst_port}"
+                    for edge in editor.graph.edges
+                    if selected in (edge.src_node, edge.dst_node)
+                ],
+            )
+
+
 def _canvas(
     editor: EditorAdapter,
     key: str,
     *,
     selection_controls: bool = False,
     file_actions: CanvasFileActions | None = None,
+    on_edit_composite: Callable[[str], None],
 ) -> None:
     notice = st.empty()
+    if file_actions is not None and st.session_state.get(f"{key}_work_from_canvas", True):
+        _canvas_controls(editor, key, on_edit_composite)
     if selection_controls:
         st.caption("Select a node or connection, then use the matching delete button below.")
     else:
@@ -452,6 +575,90 @@ def _canvas(
                 )
 
 
+@dataclass
+class _CompositeEdit:
+    editor: EditorAdapter
+    drafts: list[tuple[str, EditorAdapter]]
+    widget_prefix: str = field(default_factory=lambda: uuid4().hex)
+
+
+@st.dialog("Edit Composite Node", width=1100, dismissible=False)
+def _composite_dialog(edit: _CompositeEdit, state_key: str) -> None:
+    type_id, draft = edit.drafts[-1]
+    key = f"{edit.widget_prefix}_{len(edit.drafts)}_{type_id}"
+    nested = len(edit.drafts) > 1
+    breadcrumbs = [level.registry.resolve(item).spec.title for item, level in edit.drafts]
+    st.text(" / ".join(breadcrumbs))
+
+    def open_nested(child: str) -> None:
+        if any(child == item for item, _ in edit.drafts):
+            st.error("A composite cannot contain itself through nesting.")
+            return
+        edit.drafts.append((child, draft.open_composite(child)))
+        st.rerun()
+
+    buttons = st.container(horizontal=True)
+    if buttons.button(
+        "Save to parent" if nested else "Save composite", key=f"{key}_save", type="primary"
+    ):
+        parent = edit.drafts[-2][1] if nested else edit.editor
+        try:
+            parent.save_composite(type_id, draft)
+        except (ValueError, KeyError) as error:
+            st.error(f"Composite changes could not be saved. {error}")
+        else:
+            st.session_state.pop(f"{key}_canvas_panel", None)
+            if nested:
+                edit.drafts.pop()
+            else:
+                del st.session_state[state_key]
+                edit.editor.notice = ("success", "Composite updated.")
+            st.rerun()
+    if buttons.button("Discard and go back" if nested else "Cancel", key=f"{key}_discard"):
+        if nested:
+            edit.drafts.pop()
+        else:
+            del st.session_state[state_key]
+        st.session_state.pop(f"{key}_canvas_panel", None)
+        st.rerun()
+
+    _canvas(draft, key, selection_controls=True, file_actions={}, on_edit_composite=open_nested)
+    with st.expander("Node and connection settings"):
+        _node_controls(draft, f"{key}_settings", stacked=True)
+    with st.expander("Feedback policy"):
+        _policy(draft, f"{key}_settings")
+
+
+def _editor_canvas(
+    editor: EditorAdapter,
+    key: str,
+    file_actions: CanvasFileActions | None,
+    *,
+    selection_controls: bool = False,
+) -> None:
+    state_key = f"{key}_composite_edit"
+
+    def open_edit(type_id: str) -> None:
+        st.session_state[state_key] = _CompositeEdit(
+            editor, [(type_id, editor.open_composite(type_id))]
+        )
+
+    _canvas(
+        editor,
+        key,
+        selection_controls=selection_controls,
+        file_actions=file_actions,
+        on_edit_composite=open_edit,
+    )
+    edit = st.session_state.get(state_key)
+    if isinstance(edit, _CompositeEdit):
+        active = file_actions is not None and st.session_state.get(f"{key}_work_from_canvas", True)
+        if active and edit.editor is editor:
+            _composite_dialog(edit, state_key)
+        else:
+            del st.session_state[state_key]
+
+
 def _node_controls(editor: EditorAdapter, key: str, *, stacked: bool = False) -> None:
     if stacked:
         _inspector(editor, key)
@@ -468,11 +675,7 @@ def _validation(editor: EditorAdapter, key: str) -> None:
     st.caption(f"{len(editor.graph.nodes)} nodes | {len(editor.graph.edges)} connections")
     if st.button("Validate graph", key=f"{key}_validate"):
         try:
-            editor.graph.validate_connections(editor.registry)
-            editor.graph.validate_feedback()
-            editor.graph.unroll(feedback_edge_ids=editor.feedback_edge_ids)
-            for node in editor.graph.nodes:
-                editor.registry.resolve(node.type_id).validate_params(node.params)
+            _validate_run_graph(editor)
         except (ValueError, KeyError) as error:
             st.error(str(error))
         else:
@@ -500,19 +703,19 @@ def render_editor(
         with st.sidebar:
             _palette(editor, key)
             _policy(editor, key)
-            if file_actions:
+            if file_actions is not None:
                 _file_switch(key)
-        _canvas(editor, key, file_actions=file_actions)
+        _editor_canvas(editor, key, file_actions)
         _node_controls(editor, key)
         _validation(editor, key)
     elif section == "setup":
         _palette(editor, key)
         _policy(editor, key)
-        if file_actions:
+        if file_actions is not None:
             _file_switch(key)
         _notice(editor)
     elif section == "canvas":
-        _canvas(editor, key, selection_controls=True, file_actions=file_actions)
+        _editor_canvas(editor, key, file_actions, selection_controls=True)
         _validation(editor, key)
     elif section == "node":
         _notice(editor)

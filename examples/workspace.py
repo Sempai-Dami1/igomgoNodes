@@ -9,7 +9,7 @@ from streamlit.components.v2 import component as component_v2
 from igomgo_nodes.storage.graph_store import MAX_EDITOR_FILE_BYTES
 from igomgo_nodes.ui import EditorAdapter
 
-from .gallery import BROWSER_STORE, EXAMPLES, editor_key_for, example_graph
+from .gallery import BROWSER_STORE, EXAMPLES, editor_key_for, restore_example
 
 _READER = component_v2(
     "igomgo_workspace_reader",
@@ -67,11 +67,7 @@ def _restore(payload: str) -> tuple[Workspace, dict[str, EditorAdapter]]:
         raise ValueError("Saved workspace contains an unknown example")
     editors: dict[str, EditorAdapter] = {}
     for name, graph_json in workspace.graphs.items():
-        graph, registry = example_graph(name)
-        document = BROWSER_STORE.deserialize(graph_json.encode("utf-8"), registry)
-        editor = EditorAdapter(graph, registry)
-        editor.replace_graph(document.graph, frozenset(document.feedback_edge_ids))
-        editors[editor_key_for(name)] = editor
+        editors[editor_key_for(name)] = restore_example(name, graph_json.encode("utf-8"))
     return workspace, editors
 
 
@@ -121,7 +117,7 @@ def save_workspace() -> None:
                 editor = st.session_state.get(editor_key_for(name))
                 if isinstance(editor, EditorAdapter):
                     graphs[name] = BROWSER_STORE.serialize(
-                        editor.graph, editor.feedback_edge_ids
+                        editor.graph, editor.feedback_edge_ids, registry=editor.registry
                     ).decode("utf-8")
         workspace = Workspace(
             focus=st.session_state.get("focus_mode", False),

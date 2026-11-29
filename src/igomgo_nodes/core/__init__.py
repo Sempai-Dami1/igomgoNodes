@@ -1,5 +1,6 @@
 """Node definitions independent of UI, storage, and domain processing."""
 
+from .composite import CompositeDefinition
 from .context import RunContext
 from .executor import ExecutionError, Executor, RunResult, Snapshot
 from .graph import Edge, Graph, NodeInstance, Position
@@ -11,6 +12,7 @@ from .serialization import dumps_graph, loads_graph
 
 __all__ = [
     "BaseNode",
+    "CompositeDefinition",
     "Edge",
     "ExecutionError",
     "Executor",

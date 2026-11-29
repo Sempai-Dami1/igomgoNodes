@@ -2,7 +2,7 @@
 
 import multiprocessing
 import pickle
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
 from copy import deepcopy
 from dataclasses import dataclass, field
 from graphlib import TopologicalSorter
@@ -11,10 +11,11 @@ from multiprocessing.connection import Connection
 from multiprocessing.reduction import ForkingPickler
 from time import monotonic
 
+from .composite import CompositeDefinition
 from .context import RunContext
 from .graph import Edge, Graph
 from .registry import NodeRegistry
-from .unroll import ExpansionPlan, plan_graph
+from .unroll import MAX_EXPANDED_NODES, ExpansionPlan, plan_graph
 
 MAX_RUN_SECONDS = 60.0
 MAX_CAPTURE_BYTES = 16 * 1024 * 1024
@@ -69,6 +70,23 @@ def _process(
     registry: NodeRegistry,
     capture_every: int,
     external_inputs: dict[str, dict[str, object]],
+) -> None:
+    _execute_plan(
+        lambda group, snapshot: _send(connection, ("completed", (group, snapshot))),
+        plan,
+        registry,
+        external_inputs,
+        capture_every=capture_every,
+    )
+
+
+def _execute_plan(
+    emit: Callable[[dict[str, dict[str, object]], Snapshot | None], None],
+    plan: ExpansionPlan,
+    registry: NodeRegistry,
+    external_inputs: dict[str, dict[str, object]],
+    *,
+    capture_every: int | None = None,
 ) -> None:
     nodes = {node.node_id: node for node in plan.graph.nodes}
     dependencies: dict[str, set[str]] = {node_id: set() for node_id in nodes}
@@ -146,7 +164,12 @@ def _process(
                     else:
                         spec = next(item for item in node_type.spec.inputs if item.name == port)
                         inputs[port] = value if spec.max_connections == 1 else [value]
-            outputs = node.process(inputs)
+            composite = registry.composite(definition.type_id)
+            outputs = (
+                _process_composite(composite, registry, inputs)
+                if composite is not None
+                else node.process(inputs)
+            )
         except Exception as error:
             raise ExecutionError(f"Node {node_id}: {type(error).__name__}: {error}") from error
         expected = {port.name for port in node_type.spec.outputs}
@@ -162,11 +185,68 @@ def _process(
         group[step.original_node_id] = outputs
         if len(group) == len(groups[group_key]):
             snapshot = None
-            if step.cyclic and step.iteration % capture_every == 0:
+            if capture_every and step.cyclic and step.iteration % capture_every == 0:
                 snapshot = Snapshot(tuple(group), step.iteration, deepcopy(group))
-            _send(connection, ("completed", (group, snapshot)))
+            emit(group, snapshot)
             del completed[group_key]
         sorter.done(node_id)
+
+
+def _process_composite(
+    definition: CompositeDefinition, registry: NodeRegistry, inputs: dict[str, object]
+) -> dict[str, object]:
+    input_ports, output_ports = definition.boundary(registry)
+    internal_inputs: dict[str, dict[str, object]] = {}
+    for node_id, ports in input_ports.items():
+        for port in ports:
+            internal_inputs.setdefault(node_id, {})[port.name] = inputs[f"{node_id}.{port.name}"]
+
+    outputs: dict[str, object] = {}
+
+    def collect(group: dict[str, dict[str, object]], _: Snapshot | None) -> None:
+        for node_id, values in group.items():
+            for port in output_ports[node_id]:
+                outputs[f"{node_id}.{port.name}"] = values[port.name]
+
+    plan = plan_graph(definition.graph, None, definition.feedback_edge_ids)
+    _execute_plan(collect, plan, registry, internal_inputs)
+    return outputs
+
+
+def _composite_run_limits(plan: ExpansionPlan, registry: NodeRegistry, budget: float) -> float:
+    # An enclosing worker deadline also bounds blocking calls inside composites.
+    costs: dict[str, tuple[int, float, int]] = {}
+
+    def cost(inner: ExpansionPlan, depth: int) -> tuple[int, float, int]:
+        count = len(inner.graph.nodes)
+        timeout = MAX_RUN_SECONDS
+        height = 0
+        for node in inner.graph.nodes:
+            definition = registry.composite(node.type_id)
+            if definition is None:
+                continue
+            if depth >= 16:
+                raise ExecutionError("Composite nesting exceeds 16 levels")
+            if node.type_id not in costs:
+                subplan = plan_graph(definition.graph, None, definition.feedback_edge_ids)
+                steps, seconds, nested_height = cost(subplan, depth + 1)
+                loop = definition.graph.policy.loop
+                costs[node.type_id] = (
+                    steps,
+                    min(seconds, loop.timeout_seconds) if loop else seconds,
+                    nested_height + 1,
+                )
+            steps, seconds, nested_height = costs[node.type_id]
+            height = max(height, nested_height)
+            if depth + height > 16:
+                raise ExecutionError("Composite nesting exceeds 16 levels")
+            count += steps
+            timeout = min(timeout, seconds)
+            if count > MAX_EXPANDED_NODES:
+                raise ExecutionError("Expanded composite run exceeds the 10000-node limit")
+        return count, timeout, height
+
+    return min(budget, cost(plan, 0)[1])
 
 
 class Executor:
@@ -203,6 +283,7 @@ class Executor:
         loop = graph.policy.loop
         budget = min(loop.timeout_seconds, MAX_RUN_SECONDS) if loop else MAX_RUN_SECONDS
         plan = plan_graph(graph, None, feedback_edge_ids)
+        budget = _composite_run_limits(plan, registry, budget)
         capture_groups = {
             (step.component, step.iteration)
             for step in plan.steps.values()
